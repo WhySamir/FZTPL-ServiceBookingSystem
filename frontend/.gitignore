@@ -1,0 +1,24 @@
+
+# Environment variables / secrets
+.env
+.env.*
+!.env.example
+
+# Python build files
+build/
+dist/
+*.egg-info/
+node_modules/
+
+
+
+# IDE and editor
+.vscode/
+.idea/
+
+# Logs
+*.log
+
+# OS files
+.DS_Store
+Thumbs.db

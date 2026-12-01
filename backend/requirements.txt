@@ -1,0 +1,30 @@
+uv init --bare --python 3.12
+
+# Gives you a clean pyproject.toml without uv's demo main.py. --python 3.12 sets requires-python.
+
+uv python pin 3.12
+
+# Writes .python-version so every later command uses 3.12, not your system 3.15.
+
+uv add fastapi "uvicorn[standard]" sqlalchemy alembic "psycopg[binary]" pydantic pydantic-settings email-validator PyJWT bcrypt python-multipart
+
+
+# fastapi — routes, validation, dependency injection
+# uvicorn[standard] — the server; [standard] adds the fast extras
+# python-multipart — form login (OAuth2PasswordRequestForm); easy to forget
+# sqlalchemy + psycopg[binary] — ORM + Postgres driver
+# alembic — migrations
+# pydantic + pydantic-settings — schemas + .env config
+# email-validator — makes EmailStr work
+# PyJWT + bcrypt — tokens + password hashing
+
+uv add --dev pytest httpx
+# pytest + httpx — tests (TestClient needs httpx)
+
+uv run python -c "import fastapi, uvicorn, sqlalchemy, alembic, psycopg, pydantic, jwt, bcrypt; print('ok')"
+# verify
+uv run pytest --version
+
+
+# for another machhine just do 
+uv sync
