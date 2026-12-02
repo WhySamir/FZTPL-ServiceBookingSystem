@@ -38,6 +38,8 @@ class Settings(BaseSettings):
 
     JWT_SECRET_KEY: str = PLACEHOLDER_SECRET
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 30
+    # Refresh tokens are opaque random strings, rotated on every use.
+    REFRESH_TOKEN_EXPIRE_DAYS: int = 14
     BCRYPT_ROUNDS: int = 12
 
     LOG_LEVEL: str = "INFO"
