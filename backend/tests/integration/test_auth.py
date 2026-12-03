@@ -1,11 +1,48 @@
 from __future__ import annotations
 
 import datetime as dt
+from http.cookies import SimpleCookie
 
 import jwt
+import pytest
 
+from app.core.auth_cookies import ACCESS_COOKIE_NAME, REFRESH_COOKIE_NAME
 from app.core.config import get_settings
-from tests.conftest import login_tokens, make_user
+from app.core.security import create_access_token
+from app.models.enums import Role
+from tests.conftest import login_headers, make_user
+
+TRUSTED_ORIGIN = "http://localhost:5173"
+
+
+def _cookie_value(headers: dict[str, str], name: str) -> str:
+    cookies = SimpleCookie()
+    cookies.load(headers["Cookie"])
+    return cookies[name].value
+
+
+def _cookie_headers(*, access: str | None = None, refresh: str | None = None, origin: str | None = TRUSTED_ORIGIN):
+    headers: dict[str, str] = {}
+    if origin is not None:
+        headers["Origin"] = origin
+    pairs = []
+    if access:
+        pairs.append(f"{ACCESS_COOKIE_NAME}={access}")
+    if refresh:
+        pairs.append(f"{REFRESH_COOKIE_NAME}={refresh}")
+    if pairs:
+        headers["Cookie"] = "; ".join(pairs)
+    return headers
+
+
+def _assert_cookies_expired(response) -> None:
+    cookies = SimpleCookie()
+    for header in response.headers.get_list("set-cookie"):
+        cookies.load(header)
+    assert cookies[ACCESS_COOKIE_NAME]["path"] == "/api/v1"
+    assert cookies[ACCESS_COOKIE_NAME]["max-age"] == "0"
+    assert cookies[REFRESH_COOKIE_NAME]["path"] == "/api/v1/auth"
+    assert cookies[REFRESH_COOKIE_NAME]["max-age"] == "0"
 
 
 def test_register_login_and_me(client) -> None:
@@ -18,24 +55,101 @@ def test_register_login_and_me(client) -> None:
     assert body["email"] == "new.user@example.com"  # stored lowercase
     assert body["role"] == "CUSTOMER"
 
-    login = client.post("/api/v1/auth/login", data={"username": "New.User@Example.com", "password": "Password123!"})
-    assert login.status_code == 200
-    token = login.json()["access_token"]
-
-    me = client.get("/api/v1/auth/me", headers={"Authorization": f"Bearer {token}"})
+    session = login_headers(client, "New.User@Example.com", "Password123!")
+    me = client.get("/api/v1/auth/me", headers=session)
     assert me.status_code == 200
     assert me.json()["role"] == "CUSTOMER"
     assert me.json()["id"] == body["id"]
 
 
-def test_login_returns_an_access_and_a_refresh_token(client, db) -> None:
-    user = make_user(db, email="pair@example.com")
-    body = login_tokens(client, user.email, "Password123!")
-    assert body["token_type"] == "bearer"
-    assert body["access_token"] and body["refresh_token"]
-    assert body["access_token"] != body["refresh_token"]
-    assert body["expires_in"] == get_settings().ACCESS_TOKEN_EXPIRE_MINUTES * 60
-    assert body["refresh_expires_in"] == get_settings().REFRESH_TOKEN_EXPIRE_DAYS * 24 * 60 * 60
+def test_login_sets_http_only_cookies_and_omits_tokens_from_json(client, db) -> None:
+    user = make_user(db, email="cookie-login@example.com")
+    response = client.post(
+        "/api/v1/auth/login",
+        data={"username": user.email, "password": "Password123!"},
+        headers={"Origin": TRUSTED_ORIGIN},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["id"] == str(user.id)
+    assert "access_token" not in response.json()
+    assert "refresh_token" not in response.json()
+    assert response.cookies.get(ACCESS_COOKIE_NAME)
+    assert response.cookies.get(REFRESH_COOKIE_NAME)
+
+    cookies = SimpleCookie()
+    for header in response.headers.get_list("set-cookie"):
+        cookies.load(header)
+    assert cookies[ACCESS_COOKIE_NAME]["httponly"]
+    assert cookies[ACCESS_COOKIE_NAME]["path"] == "/api/v1"
+    assert cookies[ACCESS_COOKIE_NAME]["samesite"] == "lax"
+    assert cookies[REFRESH_COOKIE_NAME]["httponly"]
+    assert cookies[REFRESH_COOKIE_NAME]["path"] == "/api/v1/auth"
+    assert cookies[REFRESH_COOKIE_NAME]["samesite"] == "lax"
+
+
+def test_access_cookie_authenticates_me_without_bearer(client, db) -> None:
+    user = make_user(db, email="cookie-me@example.com")
+    session = login_headers(client, user.email, "Password123!")
+
+    response = client.get("/api/v1/auth/me", headers=session)
+
+    assert response.status_code == 200
+    assert response.json()["id"] == str(user.id)
+
+
+@pytest.mark.parametrize("origin", [None, "https://attacker.example"])
+def test_login_rejects_missing_or_untrusted_origin(client, db, origin: str | None) -> None:
+    user = make_user(db, email=f"origin-login-{origin is not None}@example.com")
+    headers = {} if origin is None else {"Origin": origin}
+
+    response = client.post(
+        "/api/v1/auth/login",
+        data={"username": user.email, "password": "Password123!"},
+        headers=headers,
+    )
+
+    assert response.status_code == 403
+    assert response.json()["error"]["code"] == "CSRF_ORIGIN_INVALID"
+
+
+@pytest.mark.parametrize("path", ["/api/v1/auth/refresh", "/api/v1/auth/logout"])
+def test_auth_session_endpoints_reject_missing_or_untrusted_origin(client, path: str) -> None:
+    for origin in (None, "https://attacker.example"):
+        response = client.post(
+            path,
+            headers=_cookie_headers(refresh="invalid-refresh", origin=origin),
+        )
+        assert response.status_code == 403, (path, origin)
+        assert response.json()["error"]["code"] == "CSRF_ORIGIN_INVALID"
+
+
+def test_untrusted_origin_is_rejected_before_cookie_authentication(client, db) -> None:
+    admin = make_user(db, role=Role.ADMIN)
+    access_token, _ = create_access_token(str(admin.id))
+
+    response = client.patch(
+        f"/api/v1/admin/users/{admin.id}",
+        headers=_cookie_headers(access=access_token, origin="https://attacker.example"),
+        json={"is_active": False},
+    )
+
+    assert response.status_code == 403
+    assert response.json()["error"]["code"] == "CSRF_ORIGIN_INVALID"
+
+
+def test_allowed_origin_passes_csrf_guard_on_cookie_mutation(client, db) -> None:
+    admin = make_user(db, role=Role.ADMIN)
+    access_token, _ = create_access_token(str(admin.id))
+
+    response = client.patch(
+        f"/api/v1/admin/users/{admin.id}",
+        headers=_cookie_headers(access=access_token),
+        json={"is_active": False},
+    )
+
+    assert response.status_code == 409
+    assert response.json()["error"]["code"] == "CANNOT_DEACTIVATE_SELF"
 
 
 def test_a_supplied_role_is_ignored(client) -> None:
@@ -58,22 +172,34 @@ def test_duplicate_email_conflicts(client) -> None:
 def test_missing_token_returns_the_envelope(client) -> None:
     response = client.get("/api/v1/auth/me")
     assert response.status_code == 401
-    assert response.headers["www-authenticate"] == "Bearer"
+    assert "www-authenticate" not in response.headers
     assert response.json()["error"]["code"] == "TOKEN_MISSING"
     assert response.json()["error"]["request_id"]
 
 
 def test_wrong_password_and_unknown_email_look_the_same(client, db) -> None:
     make_user(db, email="known@example.com")
-    wrong = client.post("/api/v1/auth/login", data={"username": "known@example.com", "password": "nope-nope"})
-    unknown = client.post("/api/v1/auth/login", data={"username": "ghost@example.com", "password": "nope-nope"})
+    wrong = client.post(
+        "/api/v1/auth/login",
+        data={"username": "known@example.com", "password": "nope-nope"},
+        headers={"Origin": TRUSTED_ORIGIN},
+    )
+    unknown = client.post(
+        "/api/v1/auth/login",
+        data={"username": "ghost@example.com", "password": "nope-nope"},
+        headers={"Origin": TRUSTED_ORIGIN},
+    )
     assert wrong.status_code == unknown.status_code == 401
     assert wrong.json()["error"]["code"] == unknown.json()["error"]["code"] == "INVALID_CREDENTIALS"
 
 
 def test_inactive_user_is_forbidden_not_unauthorized(client, db) -> None:
     make_user(db, email="off@example.com", is_active=False)
-    response = client.post("/api/v1/auth/login", data={"username": "off@example.com", "password": "Password123!"})
+    response = client.post(
+        "/api/v1/auth/login",
+        data={"username": "off@example.com", "password": "Password123!"},
+        headers={"Origin": TRUSTED_ORIGIN},
+    )
     assert response.status_code == 403
     assert response.json()["error"]["code"] == "INACTIVE_USER"
 
@@ -91,7 +217,7 @@ def test_expired_token_has_its_own_code(client) -> None:
         settings.JWT_SECRET_KEY,
         algorithm="HS256",
     )
-    response = client.get("/api/v1/auth/me", headers={"Authorization": f"Bearer {token}"})
+    response = client.get("/api/v1/auth/me", headers=_cookie_headers(access=token))
     assert response.status_code == 401
     assert response.json()["error"]["code"] == "TOKEN_EXPIRED"
 
@@ -110,75 +236,95 @@ def test_password_shorter_than_eight_is_rejected(client) -> None:
 
 def test_refresh_rotates_the_token(client, db) -> None:
     user = make_user(db, email="rotate@example.com")
-    first = login_tokens(client, user.email, "Password123!")
+    first = login_headers(client, user.email, "Password123!")
+    first_refresh = _cookie_value(first, REFRESH_COOKIE_NAME)
 
-    refreshed = client.post("/api/v1/auth/refresh", json={"refresh_token": first["refresh_token"]})
-    assert refreshed.status_code == 200, refreshed.text
-    second = refreshed.json()
-    assert second["refresh_token"] != first["refresh_token"]
+    refreshed = client.post("/api/v1/auth/refresh", headers=_cookie_headers(refresh=first_refresh))
+    assert refreshed.status_code == 204, refreshed.text
+    second_refresh = refreshed.cookies.get(REFRESH_COOKIE_NAME)
+    assert second_refresh and second_refresh != first_refresh
 
-    # The new access token works and the new refresh token is usable.
-    me = client.get("/api/v1/auth/me", headers={"Authorization": f"Bearer {second['access_token']}"})
+    # The replacement access cookie works and the new refresh cookie is usable.
+    me = client.get("/api/v1/auth/me", headers={"Cookie": refreshed.headers["set-cookie"].split(";")[0]})
     assert me.status_code == 200
-    rotated_again = client.post("/api/v1/auth/refresh", json={"refresh_token": second["refresh_token"]})
-    assert rotated_again.status_code == 200
+    rotated_again = client.post("/api/v1/auth/refresh", headers=_cookie_headers(refresh=second_refresh))
+    assert rotated_again.status_code == 204
 
 
 def test_replaying_a_rotated_token_revokes_the_whole_family(client, db) -> None:
     user = make_user(db, email="replay@example.com")
-    first = login_tokens(client, user.email, "Password123!")
-    second = client.post("/api/v1/auth/refresh", json={"refresh_token": first["refresh_token"]}).json()
+    first = login_headers(client, user.email, "Password123!")
+    first_refresh = _cookie_value(first, REFRESH_COOKIE_NAME)
+    second_response = client.post("/api/v1/auth/refresh", headers=_cookie_headers(refresh=first_refresh))
+    second_refresh = second_response.cookies.get(REFRESH_COOKIE_NAME)
+    assert second_response.status_code == 204
+    assert second_refresh
 
-    replay = client.post("/api/v1/auth/refresh", json={"refresh_token": first["refresh_token"]})
+    replay = client.post("/api/v1/auth/refresh", headers=_cookie_headers(refresh=first_refresh))
     assert replay.status_code == 401
     assert replay.json()["error"]["code"] == "TOKEN_INVALID"
+    _assert_cookies_expired(replay)
 
     # Reuse detection revoked every active token for the user, including `second`.
-    compromised = client.post("/api/v1/auth/refresh", json={"refresh_token": second["refresh_token"]})
+    compromised = client.post("/api/v1/auth/refresh", headers=_cookie_headers(refresh=second_refresh))
     assert compromised.status_code == 401
     assert compromised.json()["error"]["code"] == "TOKEN_INVALID"
 
 
-def test_unknown_refresh_token_is_rejected(client) -> None:
-    response = client.post("/api/v1/auth/refresh", json={"refresh_token": "x" * 64})
+def test_unknown_refresh_token_is_rejected_and_cleared(client) -> None:
+    response = client.post("/api/v1/auth/refresh", headers=_cookie_headers(refresh="x" * 64))
     assert response.status_code == 401
     assert response.json()["error"]["code"] == "TOKEN_INVALID"
+    _assert_cookies_expired(response)
 
 
 def test_logout_is_idempotent_and_revokes_only_that_token(client, db) -> None:
     user = make_user(db, email="logout@example.com")
-    first = login_tokens(client, user.email, "Password123!")
-    other = login_tokens(client, user.email, "Password123!")
+    first = login_headers(client, user.email, "Password123!")
+    other = login_headers(client, user.email, "Password123!")
+    first_refresh = _cookie_value(first, REFRESH_COOKIE_NAME)
+    other_refresh = _cookie_value(other, REFRESH_COOKIE_NAME)
 
-    assert client.post("/api/v1/auth/logout", json={"refresh_token": first["refresh_token"]}).status_code == 204
-    assert client.post("/api/v1/auth/logout", json={"refresh_token": first["refresh_token"]}).status_code == 204
+    logged_out = client.post("/api/v1/auth/logout", headers=first)
+    assert logged_out.status_code == 204
+    _assert_cookies_expired(logged_out)
+    assert client.post("/api/v1/auth/logout", headers=first).status_code == 204
 
-    assert client.post("/api/v1/auth/refresh", json={"refresh_token": first["refresh_token"]}).status_code == 401
+    assert client.post("/api/v1/auth/refresh", headers=_cookie_headers(refresh=first_refresh)).status_code == 401
     # A second login session is untouched.
-    assert client.post("/api/v1/auth/refresh", json={"refresh_token": other["refresh_token"]}).status_code == 200
+    assert client.post("/api/v1/auth/refresh", headers=_cookie_headers(refresh=other_refresh)).status_code == 204
 
 
-def test_logout_all_revokes_every_session(client, db) -> None:
+def test_logout_all_revokes_every_session_and_expires_cookies(client, db) -> None:
     user = make_user(db, email="logout-all@example.com")
-    first = login_tokens(client, user.email, "Password123!")
-    second = login_tokens(client, user.email, "Password123!")
+    first = login_headers(client, user.email, "Password123!")
+    second = login_headers(client, user.email, "Password123!")
+    first_refresh = _cookie_value(first, REFRESH_COOKIE_NAME)
+    second_refresh = _cookie_value(second, REFRESH_COOKIE_NAME)
 
-    headers = {"Authorization": f"Bearer {first['access_token']}"}
-    assert client.post("/api/v1/auth/logout-all", headers=headers).status_code == 204
+    response = client.post("/api/v1/auth/logout-all", headers=first)
+    assert response.status_code == 204
+    _assert_cookies_expired(response)
 
-    for body in (first, second):
-        assert client.post("/api/v1/auth/refresh", json={"refresh_token": body["refresh_token"]}).status_code == 401
+    for refresh_token in (first_refresh, second_refresh):
+        assert client.post("/api/v1/auth/refresh", headers=_cookie_headers(refresh=refresh_token)).status_code == 401
 
 
 def test_deactivated_user_cannot_refresh(client, db) -> None:
-    from app.models.enums import Role
-
     admin = make_user(db, role=Role.ADMIN)
     customer = make_user(db, role=Role.CUSTOMER)
-    tokens = login_tokens(client, customer.email, "Password123!")
-    admin_headers = {"Authorization": f"Bearer {login_tokens(client, admin.email, 'Password123!')['access_token']}"}
+    customer_headers = login_headers(client, customer.email, "Password123!")
+    admin_headers = login_headers(client, admin.email, "Password123!")
 
-    client.patch(f"/api/v1/admin/users/{customer.id}", headers=admin_headers, json={"is_active": False})
-    response = client.post("/api/v1/auth/refresh", json={"refresh_token": tokens["refresh_token"]})
+    client.patch(
+        f"/api/v1/admin/users/{customer.id}",
+        headers=admin_headers,
+        json={"is_active": False},
+    )
+    response = client.post(
+        "/api/v1/auth/refresh",
+        headers=_cookie_headers(refresh=_cookie_value(customer_headers, REFRESH_COOKIE_NAME)),
+    )
     assert response.status_code == 403
     assert response.json()["error"]["code"] == "INACTIVE_USER"
+    _assert_cookies_expired(response)

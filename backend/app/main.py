@@ -32,8 +32,8 @@ def create_app() -> FastAPI:
         description=(
             "Mini service booking platform. Customers browse services and book them; "
             "admins manage services and oversee every booking. "
-            "Authenticate with the **Authorize** button using the demo customer or admin "
-            "credentials configured in `.env`."
+            "Browser authentication uses HttpOnly cookies set by `/api/v1/auth/login`; "
+            "use the cookie-based session flow and a trusted Origin for state-changing requests."
         ),
         openapi_url="/openapi.json",
         docs_url="/docs",

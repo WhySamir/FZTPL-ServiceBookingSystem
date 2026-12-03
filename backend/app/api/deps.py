@@ -4,21 +4,22 @@ import uuid
 from typing import Annotated
 
 from fastapi import Depends
-from fastapi.security import OAuth2PasswordBearer
+from fastapi.security import APIKeyCookie
 from sqlalchemy.orm import Session
 
 from app.core.errors import ForbiddenError, UnauthorizedError
+from app.core.auth_cookies import ACCESS_COOKIE_NAME
 from app.core.security import TokenError, decode_access_token
 from app.db.session import get_db
 from app.models.enums import Role
 from app.models.user import User
 
-# auto_error=False so a missing token produces our envelope (TOKEN_MISSING), not FastAPI's generic 401.
-bearer_scheme = OAuth2PasswordBearer(tokenUrl="/api/v1/auth/login", auto_error=False)
+# auto_error=False so a missing cookie produces our envelope (TOKEN_MISSING), not FastAPI's generic 401.
+access_cookie_scheme = APIKeyCookie(name=ACCESS_COOKIE_NAME, auto_error=False)
 
 
 def get_current_user(
-    credentials: Annotated[str | None, Depends(bearer_scheme)],
+    credentials: Annotated[str | None, Depends(access_cookie_scheme)],
     db: Annotated[Session, Depends(get_db)],
 ) -> User:
     if not credentials:

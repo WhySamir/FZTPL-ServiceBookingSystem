@@ -40,6 +40,7 @@ class Settings(BaseSettings):
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 30
     # Refresh tokens are opaque random strings, rotated on every use.
     REFRESH_TOKEN_EXPIRE_DAYS: int = 14
+    COOKIE_SECURE: bool | None = None
     BCRYPT_ROUNDS: int = 12
 
     LOG_LEVEL: str = "INFO"
@@ -58,6 +59,12 @@ class Settings(BaseSettings):
     @property
     def cors_origin_list(self) -> list[str]:
         return [origin.strip() for origin in self.CORS_ORIGINS.split(",") if origin.strip()]
+
+    @property
+    def cookie_secure(self) -> bool:
+        if self.COOKIE_SECURE is not None:
+            return self.COOKIE_SECURE
+        return self.ENVIRONMENT not in {"local", "test"}
 
     @property
     def database_url(self) -> str:

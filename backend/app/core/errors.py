@@ -88,8 +88,7 @@ def _constraint_name(exc: IntegrityError) -> str | None:
 
 
 async def app_error_handler(_: Request, exc: AppError) -> JSONResponse:
-    headers = {"WWW-Authenticate": "Bearer"} if exc.status_code == 401 else None
-    return error_response(exc.status_code, exc.code, exc.message, exc.fields, headers)
+    return error_response(exc.status_code, exc.code, exc.message, exc.fields)
 
 
 async def validation_error_handler(_: Request, exc: RequestValidationError) -> JSONResponse:

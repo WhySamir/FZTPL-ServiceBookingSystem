@@ -24,6 +24,7 @@ from sqlalchemy.orm import Session  # noqa: E402
 from sqlalchemy.pool import NullPool  # noqa: E402
 
 from app.core.config import get_settings  # noqa: E402
+from app.core.auth_cookies import ACCESS_COOKIE_NAME, REFRESH_COOKIE_NAME  # noqa: E402
 from app.core.security import hash_password  # noqa: E402
 from app.db.session import get_db  # noqa: E402
 from app.main import app  # noqa: E402
@@ -186,12 +187,18 @@ def make_booking(
     return booking
 
 
-def login_tokens(client: TestClient, email: str, password: str) -> dict:
-    response = client.post("/api/v1/auth/login", data={"username": email, "password": password})
-    assert response.status_code == 200, response.text
-    return response.json()
-
-
 def login_headers(client: TestClient, email: str, password: str) -> dict[str, str]:
-    body = login_tokens(client, email, password)
-    return {"Authorization": f"Bearer {body['access_token']}"}
+    origin = "http://localhost:5173"
+    response = client.post(
+        "/api/v1/auth/login",
+        data={"username": email, "password": password},
+        headers={"Origin": origin},
+    )
+    assert response.status_code == 200, response.text
+    access_token = response.cookies.get(ACCESS_COOKIE_NAME)
+    refresh_token = response.cookies.get(REFRESH_COOKIE_NAME)
+    assert access_token and refresh_token, "login must set access and refresh cookies"
+    return {
+        "Cookie": f"{ACCESS_COOKIE_NAME}={access_token}; {REFRESH_COOKIE_NAME}={refresh_token}",
+        "Origin": origin,
+    }
