@@ -345,7 +345,7 @@ export function AdminServicesPage() {
 
           <div className="grid gap-4 sm:grid-cols-2">
             <label className="flex flex-col gap-2 text-sm font-medium text-slate-700">
-              <span>Price (USD)</span>
+              <span>Price (Rs)</span>
               <input
                 className="w-full rounded-xl border border-line bg-white px-3 py-2.5 text-sm text-ink shadow-sm outline-none focus:border-brand focus:ring-4 focus:ring-blue-100"
                 type="number"

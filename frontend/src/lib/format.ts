@@ -1,9 +1,11 @@
 import { ApiError } from "../api/client"
 import type { BookingStatus, Role } from "../types/models"
 
-const currency = new Intl.NumberFormat("en-US", {
+/** Prices are Nepalese rupees, shown as `Rs 1,500.00` with local grouping. */
+const currency = new Intl.NumberFormat("en-IN", {
   style: "currency",
-  currency: "USD",
+  currency: "NPR",
+  currencyDisplay: "narrowSymbol",
 })
 
 /** Prices are decimal strings from the API, so never do float maths on them here. */
