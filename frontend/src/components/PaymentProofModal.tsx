@@ -3,6 +3,8 @@ import { useEffect, useState, type FormEvent } from "react"
 import { api } from "../api/endpoints"
 import { useApiQuery } from "../hooks/useApiQuery"
 import { formatDateTime, formatMoney, getErrorMessage } from "../lib/format"
+import { PAYMENT_ACCOUNT, paymentQrPayload } from "../lib/payment"
+import { DemoQrCode } from "./DemoQrCode"
 import type { Booking } from "../types/models"
 import { Alert } from "./Alert"
 import { Loading } from "./Loading"
@@ -99,6 +101,24 @@ export function PaymentProofModal({ booking, mode, onClose, onUploaded }: Paymen
                 </span>
                 <span>Uploaded {formatDateTime(proof.uploaded_at)}</span>
               </div>
+              <div className="flex flex-wrap items-center gap-3 rounded-xl border border-line bg-slate-50 px-3 py-3">
+                <DemoQrCode payload={paymentQrPayload(booking.price_at_booking)} size={96} />
+                <div className="min-w-0 flex-1 space-y-1 text-xs text-slate-600">
+                  <p className="text-[11px] font-semibold uppercase tracking-wide text-muted">
+                    Payment QR shown to the customer
+                  </p>
+                  <p className="font-medium text-ink">
+                    {PAYMENT_ACCOUNT.merchant} · {formatMoney(booking.price_at_booking)}
+                  </p>
+                  <p>
+                    {PAYMENT_ACCOUNT.wallet} {PAYMENT_ACCOUNT.walletId} · {PAYMENT_ACCOUNT.bank}{" "}
+                    {PAYMENT_ACCOUNT.accountNumber}
+                  </p>
+                  <p className="text-muted">
+                    Compare the amount and receiver on the screenshot with these details.
+                  </p>
+                </div>
+              </div>
               <img
                 alt="Customer payment screenshot"
                 className="mx-auto max-h-[65vh] w-auto rounded-xl border border-line bg-slate-50 object-contain"
@@ -117,13 +137,37 @@ export function PaymentProofModal({ booking, mode, onClose, onUploaded }: Paymen
       ) : (
         <form className="space-y-4" onSubmit={upload}>
           <div className="rounded-xl border border-blue-100 bg-blue-50 px-4 py-3 text-sm text-slate-700">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="font-medium">{booking.service.name}</span>
-              <strong className="text-brand">{formatMoney(booking.price_at_booking)}</strong>
+            <div className="flex flex-wrap items-center gap-4">
+              <DemoQrCode payload={paymentQrPayload(booking.price_at_booking)} size={132} />
+              <div className="min-w-0 flex-1 space-y-1.5">
+                <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-amber-800">
+                  Demo QR
+                </span>
+                <p className="font-medium">{booking.service.name}</p>
+                <dl className="space-y-1 text-xs text-slate-600">
+                  <div className="flex flex-wrap items-baseline justify-between gap-x-3">
+                    <dt>Amount</dt>
+                    <dd className="text-sm font-semibold text-brand">{formatMoney(booking.price_at_booking)}</dd>
+                  </div>
+                  <div className="flex flex-wrap items-baseline justify-between gap-x-3">
+                    <dt>Merchant</dt>
+                    <dd className="font-medium text-ink">{PAYMENT_ACCOUNT.merchant}</dd>
+                  </div>
+                  <div className="flex flex-wrap items-baseline justify-between gap-x-3">
+                    <dt>{PAYMENT_ACCOUNT.wallet}</dt>
+                    <dd className="font-medium text-ink">{PAYMENT_ACCOUNT.walletId}</dd>
+                  </div>
+                  <div className="flex flex-wrap items-baseline justify-between gap-x-3">
+                    <dt>{PAYMENT_ACCOUNT.bank}</dt>
+                    <dd className="font-medium text-ink">{PAYMENT_ACCOUNT.accountNumber}</dd>
+                  </div>
+                </dl>
+              </div>
             </div>
-            <p className="mt-2 text-xs leading-relaxed text-slate-600">
-              Pay this amount to the business account, then upload the screenshot of the
-              confirmed payment. An admin will check it and confirm your booking.
+            <p className="mt-3 text-xs leading-relaxed text-slate-600">
+              This QR is a placeholder for the demo. Pay the amount to the account above, then
+              upload the screenshot of the confirmed payment. An admin will check it and confirm
+              your booking.
             </p>
           </div>
 
