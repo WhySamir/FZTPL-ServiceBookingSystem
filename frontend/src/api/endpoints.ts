@@ -5,6 +5,7 @@ import type {
   BookingStatus,
   BookingSummary,
   Page,
+  PaymentProof,
   RegisterInput,
   Service,
   ServiceInput,
@@ -106,6 +107,16 @@ export const api = {
     get: (id: string) => request<Booking>(`${base}/bookings/${id}`),
     cancel: (id: string) =>
       request<Booking>(`${base}/bookings/${id}/cancel`, { method: "POST" }),
+    uploadPaymentProof: (id: string, file: File) => {
+      const form = new FormData()
+      form.append("file", file)
+      return request<Booking>(`${base}/bookings/${id}/payment-proof`, {
+        method: "POST",
+        body: form,
+      })
+    },
+    paymentProof: (id: string) =>
+      request<PaymentProof>(`${base}/bookings/${id}/payment-proof`),
   },
 
   admin: {
@@ -132,6 +143,8 @@ export const api = {
           method: "PATCH",
           body: { status },
         }),
+      paymentProof: (id: string) =>
+        request<PaymentProof>(`${base}/admin/bookings/${id}/payment-proof`),
     },
 
     users: {

@@ -4,12 +4,13 @@ import datetime as dt
 import uuid
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, File, Query, UploadFile
 
 from app.api.deps import CurrentCustomer, DbSession
 from app.core.pagination import Pagination, pagination, to_page
+from app.core.payment_proofs import MAX_PAYMENT_PROOF_BYTES
 from app.models.enums import BookingStatus
-from app.schemas.booking import BookingCreate, BookingRead, BookingSummary
+from app.schemas.booking import BookingCreate, BookingRead, BookingSummary, PaymentProofRead
 from app.schemas.common import ErrorResponse, Page
 from app.services import booking_service
 
@@ -102,3 +103,33 @@ def get_my_booking(booking_id: uuid.UUID, db: DbSession, user: CurrentCustomer) 
 )
 def cancel_booking(booking_id: uuid.UUID, db: DbSession, user: CurrentCustomer) -> BookingRead:
     return booking_service.cancel_booking(db, user, booking_id)
+
+
+@router.post(
+    "/{booking_id}/payment-proof",
+    response_model=BookingRead,
+    response_model_exclude_none=True,
+    summary="Upload the payment screenshot for a booking",
+    responses=COMMON_ERRORS,
+)
+def upload_payment_proof(
+    booking_id: uuid.UUID,
+    file: Annotated[UploadFile, File(description="PNG, JPG or WebP screenshot, at most 5 MB")],
+    db: DbSession,
+    user: CurrentCustomer,
+) -> BookingRead:
+    # Read one byte past the limit so an oversized upload is rejected, not buffered whole.
+    data = file.file.read(MAX_PAYMENT_PROOF_BYTES + 1)
+    return booking_service.upload_payment_proof(db, user, booking_id, data=data)
+
+
+@router.get(
+    "/{booking_id}/payment-proof",
+    response_model=PaymentProofRead,
+    summary="Payment screenshot as a base64 data URL",
+    responses=COMMON_ERRORS,
+)
+def get_payment_proof(
+    booking_id: uuid.UUID, db: DbSession, user: CurrentCustomer
+) -> PaymentProofRead:
+    return booking_service.get_customer_payment_proof(db, user, booking_id)

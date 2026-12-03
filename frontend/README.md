@@ -339,8 +339,11 @@ provides a second layer for ordinary cross-site requests.
 
 #### Auth state — `src/auth/AuthProvider.tsx`
 
-- On first load, always calls `GET /auth/me`; the presence of an HttpOnly
-  cookie is not readable, so the API is the only reliable session check.
+- On first load, calls `GET /auth/me` only when the `svc.session` hint in
+  `localStorage` says this browser has signed in. Both cookies are HttpOnly, so
+  a readable hint is what keeps a signed-out visitor from firing the probe
+  (`401`) and then `/auth/refresh` (`401`) on every page load. Login sets the
+  hint; logout and a failed refresh clear it.
 - Exposes `user`, `status` (`loading | authenticated | anonymous`),
   `isAdmin`, `login`, `register`, and `logout` through `AuthContext`.
 - `register()` creates the account and then logs in with the same credentials.
@@ -521,7 +524,7 @@ Reusable pieces:
 
 Formatting helpers in `src/lib/format.ts`:
 
-- `formatMoney` uses `Intl.NumberFormat` with USD.
+- `formatMoney` uses `Intl.NumberFormat` with NPR, rendered as `Rs 1,500.00`.
 - `formatDateTime` / `formatDate` use the visitor's locale.
 - `statusLabel` and `roleLabel` produce readable labels.
 - `getErrorMessage` and `getFieldErrors` translate `ApiError`.

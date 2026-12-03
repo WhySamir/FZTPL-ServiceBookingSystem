@@ -7,10 +7,11 @@ import { EmptyState } from "../components/EmptyState"
 import { Loading } from "../components/Loading"
 import { PageHeader } from "../components/PageHeader"
 import { Pagination } from "../components/Pagination"
+import { PaymentProofModal } from "../components/PaymentProofModal"
 import { StatusBadge } from "../components/StatusBadge"
 import { useApiQuery } from "../hooks/useApiQuery"
 import { formatDateTime, formatMoney, getErrorMessage, statusLabel } from "../lib/format"
-import { BOOKING_STATUSES, type BookingStatus } from "../types/models"
+import { BOOKING_STATUSES, type Booking, type BookingStatus } from "../types/models"
 
 export function AdminBookingsPage() {
   const [status, setStatus] = useState<BookingStatus | "">("")
@@ -19,6 +20,7 @@ export function AdminBookingsPage() {
   const [page, setPage] = useState(1)
   const [actionError, setActionError] = useState<string | null>(null)
   const [busyId, setBusyId] = useState<string | null>(null)
+  const [viewProofFor, setViewProofFor] = useState<Booking | null>(null)
 
   const { data, loading, error, reload } = useApiQuery(
     () =>
@@ -152,6 +154,7 @@ export function AdminBookingsPage() {
                 <th className="whitespace-nowrap px-4 py-3 text-left">Service</th>
                 <th className="whitespace-nowrap px-4 py-3 text-left">Scheduled</th>
                 <th className="whitespace-nowrap px-4 py-3 text-left">Price</th>
+                <th className="whitespace-nowrap px-4 py-3 text-left">Payment</th>
                 <th className="whitespace-nowrap px-4 py-3 text-left">Status</th>
                 <th className="whitespace-nowrap px-4 py-3 text-left">Next action</th>
               </tr>
@@ -168,6 +171,19 @@ export function AdminBookingsPage() {
                     <td className="whitespace-nowrap px-4 py-3 text-ink">{booking.service.name}</td>
                     <td className="whitespace-nowrap px-4 py-3 text-muted">{formatDateTime(booking.scheduled_at)}</td>
                     <td className="whitespace-nowrap px-4 py-3 text-ink">{formatMoney(booking.price_at_booking)}</td>
+                    <td className="whitespace-nowrap px-4 py-3">
+                      {booking.has_payment_proof ? (
+                        <button
+                          type="button"
+                          className="rounded-lg border border-line bg-white px-3 py-1.5 text-xs font-semibold text-ink transition hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
+                          onClick={() => setViewProofFor(booking)}
+                        >
+                          View proof
+                        </button>
+                      ) : (
+                        <span className="text-muted">Not uploaded</span>
+                      )}
+                    </td>
                     <td className="px-4 py-3">
                       <StatusBadge status={booking.status} />
                     </td>
@@ -201,6 +217,13 @@ export function AdminBookingsPage() {
       {data ? (
         <Pagination page={data.page} pages={data.pages} total={data.total} onChange={setPage} />
       ) : null}
+
+      <PaymentProofModal
+        booking={viewProofFor}
+        key={viewProofFor?.id ?? "none"}
+        mode="view"
+        onClose={() => setViewProofFor(null)}
+      />
     </section>
   )
 }

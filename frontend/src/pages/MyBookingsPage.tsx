@@ -7,10 +7,11 @@ import { EmptyState } from "../components/EmptyState"
 import { Loading } from "../components/Loading"
 import { PageHeader } from "../components/PageHeader"
 import { Pagination } from "../components/Pagination"
+import { PaymentProofModal } from "../components/PaymentProofModal"
 import { StatusBadge } from "../components/StatusBadge"
 import { useApiQuery } from "../hooks/useApiQuery"
 import { formatDateTime, formatMoney, getErrorMessage } from "../lib/format"
-import { BOOKING_STATUSES, type BookingStatus } from "../types/models"
+import { BOOKING_STATUSES, type Booking, type BookingStatus } from "../types/models"
 
 export function MyBookingsPage() {
   const location = useLocation()
@@ -22,6 +23,7 @@ export function MyBookingsPage() {
   const [page, setPage] = useState(1)
   const [actionError, setActionError] = useState<string | null>(null)
   const [busyId, setBusyId] = useState<string | null>(null)
+  const [payFor, setPayFor] = useState<Booking | null>(null)
 
   const { data, loading, error, reload } = useApiQuery(
     () =>
@@ -199,18 +201,36 @@ export function MyBookingsPage() {
                     <StatusBadge status={booking.status} />
                   </td>
                   <td className="px-4 py-3">
-                    {booking.can_cancel ? (
-                      <button
-                        type="button"
-                        className="whitespace-nowrap rounded-lg border border-red-200 bg-red-50 px-3 py-1.5 text-xs font-semibold text-red-700 transition hover:bg-red-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-600 disabled:cursor-not-allowed disabled:opacity-50"
-                        disabled={busyId === booking.id}
-                        onClick={() => cancelBooking(booking.id)}
-                      >
-                        {busyId === booking.id ? "Cancelling…" : "Cancel"}
-                      </button>
-                    ) : (
-                      <span className="text-muted">—</span>
-                    )}
+                    <div className="flex flex-wrap items-center gap-2">
+                      {booking.has_payment_proof ? (
+                        <span className="whitespace-nowrap rounded-lg bg-green-50 px-3 py-1.5 text-xs font-semibold text-green-700 ring-1 ring-inset ring-green-200">
+                          Payment sent
+                        </span>
+                      ) : booking.can_cancel ? (
+                        <button
+                          type="button"
+                          className="whitespace-nowrap rounded-lg bg-brand px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-brand-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
+                          onClick={() => setPayFor(booking)}
+                        >
+                          Pay now
+                        </button>
+                      ) : null}
+
+                      {booking.can_cancel ? (
+                        <button
+                          type="button"
+                          className="whitespace-nowrap rounded-lg border border-red-200 bg-red-50 px-3 py-1.5 text-xs font-semibold text-red-700 transition hover:bg-red-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-600 disabled:cursor-not-allowed disabled:opacity-50"
+                          disabled={busyId === booking.id}
+                          onClick={() => cancelBooking(booking.id)}
+                        >
+                          {busyId === booking.id ? "Cancelling…" : "Cancel"}
+                        </button>
+                      ) : null}
+
+                      {!booking.has_payment_proof && !booking.can_cancel ? (
+                        <span className="text-muted">—</span>
+                      ) : null}
+                    </div>
                   </td>
                 </tr>
               ))}
@@ -222,6 +242,17 @@ export function MyBookingsPage() {
       {data ? (
         <Pagination page={data.page} pages={data.pages} total={data.total} onChange={setPage} />
       ) : null}
+
+      <PaymentProofModal
+        booking={payFor}
+        key={payFor?.id ?? "none"}
+        mode="pay"
+        onClose={() => setPayFor(null)}
+        onUploaded={() => {
+          setPayFor(null)
+          reload()
+        }}
+      />
     </section>
   )
 }

@@ -70,6 +70,8 @@ class BookingRead(BaseModel):
     cancelled_at: dt.datetime | None = None
     created_at: dt.datetime
     updated_at: dt.datetime
+    payment_proof_uploaded_at: dt.datetime | None = None
+    has_payment_proof: bool = False
 
     service: ServiceSummary
     customer: CustomerSummary
@@ -77,6 +79,16 @@ class BookingRead(BaseModel):
     # Server-computed action hints; each is populated for exactly one audience.
     can_cancel: bool | None = None
     allowed_next_statuses: list[BookingStatus] | None = None
+
+
+class PaymentProofRead(BaseModel):
+    """A stored screenshot, base64-encoded so the browser can show it directly."""
+
+    booking_id: uuid.UUID
+    filename: str
+    content_type: str
+    uploaded_at: dt.datetime
+    data_url: str
 
 
 class BookingStatusUpdate(BaseModel):

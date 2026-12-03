@@ -62,10 +62,21 @@ export interface Booking {
   cancelled_at: string | null
   created_at: string
   updated_at: string
+  payment_proof_uploaded_at: string | null
+  has_payment_proof: boolean
   service: ServiceSummary
   customer: CustomerSummary
   can_cancel?: boolean | null
   allowed_next_statuses?: BookingStatus[] | null
+}
+
+/** A stored payment screenshot, base64-encoded by the API for direct display. */
+export interface PaymentProof {
+  booking_id: string
+  filename: string
+  content_type: string
+  uploaded_at: string
+  data_url: string
 }
 
 export interface BookingSummary {

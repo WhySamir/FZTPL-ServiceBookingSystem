@@ -10,7 +10,7 @@ from fastapi import APIRouter, Depends, Query, Response, status
 from app.api.deps import CurrentAdmin, DbSession
 from app.core.pagination import Pagination, pagination, to_page
 from app.models.enums import BookingStatus, Role
-from app.schemas.booking import BookingRead, BookingStatusUpdate
+from app.schemas.booking import BookingRead, BookingStatusUpdate, PaymentProofRead
 from app.schemas.common import ErrorResponse, Page
 from app.schemas.service import ServiceCreate, ServiceRead, ServiceUpdate
 from app.schemas.stats import AdminStats
@@ -146,6 +146,18 @@ def update_booking_status(
     booking_id: uuid.UUID, payload: BookingStatusUpdate, db: DbSession, admin: CurrentAdmin
 ) -> BookingRead:
     return booking_service.change_status(db, booking_id, payload.status)
+
+
+@router.get(
+    "/bookings/{booking_id}/payment-proof",
+    response_model=PaymentProofRead,
+    summary="A booking's payment screenshot as a base64 data URL",
+    responses=ERRORS,
+)
+def get_booking_payment_proof(
+    booking_id: uuid.UUID, db: DbSession, admin: CurrentAdmin
+) -> PaymentProofRead:
+    return booking_service.get_admin_payment_proof(db, booking_id)
 
 
 # --- Users and stats -----------------------------------------------------------

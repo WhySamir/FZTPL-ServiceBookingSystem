@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import base64
 import datetime as dt
 import logging
 import uuid
@@ -7,6 +8,7 @@ import uuid
 from sqlalchemy.orm import Session
 
 from app.core.errors import ConflictError, NotFoundError
+from app.core.payment_proofs import delete_payment_proof, load_payment_proof, save_payment_proof
 from app.core.pagination import Pagination
 from app.models.booking import Booking
 from app.models.enums import (
@@ -20,9 +22,14 @@ from app.models.mixins import utcnow
 from app.models.user import User
 from app.repositories.booking_repository import booking_repository
 from app.repositories.service_repository import service_repository
-from app.schemas.booking import BookingCreate, BookingRead, BookingSummary
+from app.schemas.booking import BookingCreate, BookingRead, BookingSummary, PaymentProofRead
 
 logger = logging.getLogger(__name__)
+
+# A screenshot makes no sense once the job is cancelled or already completed.
+PAYMENT_PROOF_STATUSES = frozenset(
+    {BookingStatus.PENDING, BookingStatus.CONFIRMED, BookingStatus.IN_PROGRESS}
+)
 
 
 def _status(booking: Booking) -> BookingStatus:
@@ -32,6 +39,7 @@ def _status(booking: Booking) -> BookingStatus:
 def to_read(booking: Booking, *, role: Role) -> BookingRead:
     """Attach the server-computed action hints for exactly one audience."""
     read = BookingRead.model_validate(booking)
+    read.has_payment_proof = booking.payment_proof_filename is not None
     if role == Role.ADMIN:
         read.allowed_next_statuses = admin_allowed_targets(_status(booking))
     else:
@@ -169,6 +177,76 @@ def change_status(db: Session, booking_id: uuid.UUID, target: BookingStatus) -> 
     db.flush()
     db.commit()
     return to_read(booking, role=Role.ADMIN)
+
+
+def upload_payment_proof(
+    db: Session, user: User, booking_id: uuid.UUID, *, data: bytes
+) -> BookingRead:
+    booking = booking_repository.get_locked(db, booking_id, user_id=user.id)
+    if booking is None:
+        raise NotFoundError("Booking not found.", code="BOOKING_NOT_FOUND")
+    if _status(booking) not in PAYMENT_PROOF_STATUSES:
+        raise ConflictError(
+            "A payment screenshot cannot be added to this booking.",
+            code="PAYMENT_PROOF_NOT_ALLOWED",
+        )
+
+    filename, content_type = save_payment_proof(data)
+    previous = booking.payment_proof_filename
+    booking.payment_proof_filename = filename
+    booking.payment_proof_content_type = content_type
+    booking.payment_proof_uploaded_at = utcnow()
+    db.flush()
+    db.commit()
+
+    # Re-uploading replaces the old screenshot; done after the commit so a failed
+    # transaction never leaves the row pointing at a deleted file.
+    if previous and previous != filename:
+        delete_payment_proof(previous)
+
+    logger.info("booking %s payment proof uploaded", booking.id)
+    return to_read(booking, role=Role.CUSTOMER)
+
+
+def _payment_proof_read(booking: Booking) -> PaymentProofRead:
+    filename = booking.payment_proof_filename
+    if not filename or booking.payment_proof_uploaded_at is None:
+        raise NotFoundError(
+            "This booking has no payment screenshot yet.", code="PAYMENT_PROOF_NOT_FOUND"
+        )
+
+    content = load_payment_proof(filename)
+    if content is None:
+        raise NotFoundError(
+            "The payment screenshot is no longer stored on the server.",
+            code="PAYMENT_PROOF_MISSING",
+        )
+
+    content_type = booking.payment_proof_content_type or "image/png"
+    encoded = base64.b64encode(content).decode("ascii")
+    return PaymentProofRead(
+        booking_id=booking.id,
+        filename=filename,
+        content_type=content_type,
+        uploaded_at=booking.payment_proof_uploaded_at,
+        data_url=f"data:{content_type};base64,{encoded}",
+    )
+
+
+def get_customer_payment_proof(
+    db: Session, user: User, booking_id: uuid.UUID
+) -> PaymentProofRead:
+    booking = booking_repository.get_with_relations(db, booking_id)
+    if booking is None or booking.user_id != user.id:
+        raise NotFoundError("Booking not found.", code="BOOKING_NOT_FOUND")
+    return _payment_proof_read(booking)
+
+
+def get_admin_payment_proof(db: Session, booking_id: uuid.UUID) -> PaymentProofRead:
+    booking = booking_repository.get_with_relations(db, booking_id)
+    if booking is None:
+        raise NotFoundError("Booking not found.", code="BOOKING_NOT_FOUND")
+    return _payment_proof_read(booking)
 
 
 def customer_summary(db: Session, user: User) -> BookingSummary:

@@ -52,7 +52,7 @@ interface ErrorPayload {
 
 interface RequestOptions {
   method?: "GET" | "POST" | "PATCH" | "DELETE"
-  /** JSON body, or URLSearchParams for the form-encoded login endpoint. */
+  /** JSON body, URLSearchParams for the form-encoded login endpoint, or FormData for uploads. */
   body?: unknown
   signal?: AbortSignal
   /** Set false for login/register/refresh/logout, which must not trigger a refresh. */
@@ -98,9 +98,12 @@ async function send(
   options: RequestOptions,
 ): Promise<Response> {
   const headers: Record<string, string> = { Accept: "application/json" }
-  let body: string | undefined
+  let body: string | FormData | undefined
 
-  if (options.body instanceof URLSearchParams) {
+  if (options.body instanceof FormData) {
+    // The browser adds the multipart boundary, so no Content-Type here.
+    body = options.body
+  } else if (options.body instanceof URLSearchParams) {
     headers["Content-Type"] = "application/x-www-form-urlencoded"
     body = options.body.toString()
   } else if (options.body !== undefined) {

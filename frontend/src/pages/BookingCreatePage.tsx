@@ -6,9 +6,11 @@ import { Alert } from "../components/Alert"
 import { EmptyState } from "../components/EmptyState"
 import { Loading } from "../components/Loading"
 import { PageHeader } from "../components/PageHeader"
+import { PaymentProofModal } from "../components/PaymentProofModal"
 import { useApiQuery } from "../hooks/useApiQuery"
 import { buildScheduledAt, isSlotInFuture, localDateInputValue, slotOptions } from "../lib/datetime"
 import { formatMoney, getErrorMessage, getFieldErrors } from "../lib/format"
+import type { Booking } from "../types/models"
 
 const SLOTS = slotOptions()
 
@@ -39,6 +41,8 @@ export function BookingCreatePage() {
   const [error, setError] = useState<string | null>(null)
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({})
   const [busy, setBusy] = useState(false)
+  // Set once the booking exists, which is what opens the "Pay now" step.
+  const [createdBooking, setCreatedBooking] = useState<Booking | null>(null)
 
   const selected =
     services.data?.items.find((service) => service.id === serviceId) ?? null
@@ -66,15 +70,13 @@ export function BookingCreatePage() {
 
     setBusy(true)
     try {
-      await api.bookings.create({
+      const booking = await api.bookings.create({
         service_id: serviceId,
         scheduled_at: scheduledAt,
         contact_phone: phone.trim() || undefined,
         notes: notes.trim() || undefined,
       })
-      navigate("/bookings", {
-        state: { notice: `Booking for ${selected?.name ?? "the service"} created.` },
-      })
+      setCreatedBooking(booking)
     } catch (createError) {
       setError(getErrorMessage(createError))
       setFieldErrors(getFieldErrors(createError))
@@ -199,6 +201,23 @@ export function BookingCreatePage() {
           </button>
         </form>
       ) : null}
+
+      <PaymentProofModal
+        booking={createdBooking}
+        key={createdBooking?.id ?? "none"}
+        mode="pay"
+        onClose={() => {
+          const name = createdBooking?.service.name ?? selected?.name ?? "the service"
+          navigate("/bookings", {
+            state: { notice: `Booking for ${name} created. You can pay from My bookings.` },
+          })
+        }}
+        onUploaded={() =>
+          navigate("/bookings", {
+            state: { notice: "Booking created and payment screenshot sent." },
+          })
+        }
+      />
     </section>
   )
 }

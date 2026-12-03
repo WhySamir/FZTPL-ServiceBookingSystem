@@ -62,5 +62,10 @@ class Booking(UUIDPrimaryKey, Timestamps, Base):
     price_at_booking: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
     cancelled_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
+    # Payment screenshot: the file lives in PAYMENT_PROOF_DIR, only its name here.
+    payment_proof_filename: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    payment_proof_content_type: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    payment_proof_uploaded_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
     customer: Mapped["User"] = relationship(back_populates="bookings")
     service: Mapped["Service"] = relationship(back_populates="bookings")

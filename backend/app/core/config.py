@@ -56,6 +56,9 @@ class Settings(BaseSettings):
 
     REDIS_URL: str | None = None
 
+    # Payment screenshots: the folder on disk, relative to backend/ unless absolute.
+    PAYMENT_PROOF_DIR: str = "var/payment_proofs"
+
     @property
     def cors_origin_list(self) -> list[str]:
         return [origin.strip() for origin in self.CORS_ORIGINS.split(",") if origin.strip()]
@@ -65,6 +68,11 @@ class Settings(BaseSettings):
         if self.COOKIE_SECURE is not None:
             return self.COOKIE_SECURE
         return self.ENVIRONMENT not in {"local", "test"}
+
+    @property
+    def payment_proof_dir(self) -> Path:
+        directory = Path(self.PAYMENT_PROOF_DIR)
+        return directory if directory.is_absolute() else BACKEND_ROOT / directory
 
     @property
     def database_url(self) -> str:
