@@ -2,16 +2,22 @@
  * One place that knows where the backend lives and how to call it.
  *
  * Responsibilities:
- * - base URL from VITE_API_URL
+ * - base URL from VITE_API_URL, defaulting to same-origin requests
  * - JSON / form-encoded bodies
  * - send browser cookies to the API
  * - refresh once on a 401 and retry the original request
  * - single-flight refresh so parallel 401s do not rotate the token twice
  */
 
-const configuredUrl = import.meta.env.VITE_API_URL ?? "http://localhost:8000"
+const configuredUrl = import.meta.env.VITE_API_URL ?? ""
 
-/** Backend origin without a trailing slash, e.g. http://localhost:8000 */
+/**
+ * Backend origin without a trailing slash, e.g. http://localhost:8000.
+ *
+ * An empty string means "same origin": the Vite dev server proxies `/api` and
+ * `/health` to the backend locally, and `vercel.json` rewrites them to Render
+ * in production. Same-origin requests keep the auth cookies first-party.
+ */
 export const API_URL = configuredUrl.replace(/\/+$/, "")
 
 /** Path prefix every JSON endpoint is mounted under. */

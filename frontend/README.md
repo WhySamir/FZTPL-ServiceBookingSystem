@@ -76,26 +76,29 @@ Invoke-WebRequest http://localhost:8000/health
 
 ### 4.2 Configure the frontend
 
-The frontend reads the API base URL from `VITE_API_URL`.
+No API URL is needed by default. The app calls same-origin `/api` and `/health`:
+
+- `npm run dev` proxies them to `http://localhost:8000` (`vite.config.ts`).
+- The deployed app proxies them to Render (`vercel.json`).
+
+Same-origin requests keep the HttpOnly auth cookies first-party, so
+`SameSite=Lax` continues to work.
+
+To use a different backend origin, copy `.env.example` to `.env` and set
+`VITE_API_URL` (no trailing slash), then restart the dev server:
 
 ```powershell
 cd E:\serviceBOsystem\frontend
 Copy-Item .env.example .env
 ```
 
-`.env`:
-
 ```dotenv
 VITE_API_URL=http://localhost:8000
 ```
 
-The value must not end with a slash. If `VITE_API_URL` is omitted, the code
-falls back to `http://localhost:8000`.
-
-Authentication uses host-only HttpOnly cookies, so the frontend page and the
-API must use the **same host**: `localhost` with `localhost`, or `127.0.0.1`
-with `127.0.0.1`. Open the app at `http://localhost:5173` when the API is at
-`http://localhost:8000`.
+Authentication uses host-only HttpOnly cookies. If you set `VITE_API_URL`
+explicitly, the page and that URL must use the **same host**: `localhost` with
+`localhost`, or `127.0.0.1` with `127.0.0.1`.
 
 ### 4.3 Install and run
 
@@ -106,9 +109,9 @@ npm run dev
 
 Open `http://localhost:5173`.
 
-The backend CORS configuration already allows both
-`http://localhost:5173` and `http://127.0.0.1:5173`. Cookies are not shared
-between those hosts, however, so keep the page and `VITE_API_URL` on one host.
+The backend CORS/CSRF allowlist already contains both
+`http://localhost:5173` and `http://127.0.0.1:5173`, so either page origin works
+with the dev proxy.
 
 ### 4.4 Demo accounts
 
@@ -245,7 +248,8 @@ Files added:
 
 `src/api/client.ts` is responsible for:
 
-1. Reading `VITE_API_URL` and stripping any trailing slash.
+1. Reading optional `VITE_API_URL` and stripping any trailing slash; an empty
+   value means same-origin requests.
 2. Adding `Accept: application/json`.
 3. Sending JSON bodies, or `application/x-www-form-urlencoded` for login.
 4. Sending `credentials: "include"` so the browser attaches the HttpOnly auth
@@ -262,8 +266,8 @@ Files added:
 
 The shared `request<T>()` function means pages never call `fetch` directly.
 
-The footer shows `API <url> · connected/offline`, which makes a wrong
-`VITE_API_URL` or a stopped backend immediately visible.
+The footer shows `API same-origin · connected/offline` (or the configured URL),
+which makes a wrong `VITE_API_URL` or a stopped backend immediately visible.
 
 ### Step 4 — Routing, layout, and placeholders
 
@@ -604,9 +608,12 @@ Headless Chrome checks against the running dev server:
 ### Base URL
 
 ```ts
-const API_URL = (import.meta.env.VITE_API_URL ?? "http://localhost:8000")
+const API_URL = (import.meta.env.VITE_API_URL ?? "")
   .replace(/\/+$/, "")
 ```
+
+An empty `API_URL` means same-origin. Development uses the Vite proxy;
+production uses the Vercel rewrites in `vercel.json`.
 
 ### Endpoints used
 
@@ -676,7 +683,7 @@ and the total result count.
 
 | Variable | Required | Default | Description |
 | --- | --- | --- | --- |
-| `VITE_API_URL` | No | `http://localhost:8000` | Backend origin without a trailing slash; must use the same host as the page |
+| `VITE_API_URL` | No | _(empty = same-origin)_ | Optional backend origin without a trailing slash. Leave unset to use the dev proxy / Vercel rewrites |
 
 Vite only exposes variables prefixed with `VITE_`. Restart the dev server
 after changing `.env`.
@@ -690,7 +697,7 @@ after changing `.env`.
 | Footer says `API ... · offline` | Backend stopped or wrong URL | Start uvicorn; check `.env` |
 | Requests fail with CORS | Frontend opened on a non-allowed origin | Use `localhost:5173` or `127.0.0.1:5173`, or update backend CORS |
 | Requests return `403 CSRF_ORIGIN_INVALID` | Unsafe request had a missing/untrusted `Origin` | Use an allowed origin; the API only accepts cookie-authenticated mutations from its CORS allowlist |
-| Login works but the session disappears | Page and API use different hosts (`localhost` vs `127.0.0.1`) | Use the same host for the page and `VITE_API_URL`; cookies are host-scoped |
+| Login works but the session disappears | Page and API use different sites; third-party cookies blocked | Leave `VITE_API_URL` unset so requests stay same-origin, or use the Vercel proxy |
 | Login says invalid credentials | Demo seed not applied | Run the backend seed, or register a new account |
 | Login fails with a network error | Backend not reachable | Confirm `GET /health` responds |
 | Session disappears after reload | HttpOnly cookies expired or were cleared | Log in again |

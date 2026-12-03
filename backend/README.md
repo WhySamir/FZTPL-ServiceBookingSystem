@@ -6,8 +6,9 @@ Unless a command explicitly changes directories, run it from `E:\serviceBOsystem
 > **Status: completed and freshly verified**
 > Steps 1–18 are implemented in `E:\serviceBOsystem\backend`.
 > PostgreSQL is running; `booking` is at Alembic revision `91f128989fed` with `users`, `services`, `bookings`, and `refresh_tokens`.
-> Latest checks: **106 tests passed**; Alembic reports **No new upgrade operations detected**; live API smoke checks succeeded.
+> Latest checks: **115 tests passed**; Alembic reports **No new upgrade operations detected**; live API smoke checks succeeded.
 > Deferred: Docker, frontend integration, refresh-token cleanup and rate limiting. Security review follow-ups are listed below.
+> Deployment guide (Render + Neon + Vercel): `docs/DEPLOYMENT.md`.
 
 ## Concept
 
@@ -95,6 +96,9 @@ app/db/session.py    → engine, SessionLocal, get_db()
 
 ```env
 DATABASE_URL=postgresql+psycopg://postgres:postgres@localhost:5432/booking
+CORS_ORIGINS=http://localhost:5173,http://127.0.0.1:5173
+# Optional: defaults to false for local/test and true for deployed environments.
+# COOKIE_SECURE=false
 ```
 
 > **Warning — The `.env` path trap**
@@ -407,7 +411,9 @@ class BookingCreate(BaseModel):
 
 ## Step 12 — Security: access **and** refresh tokens
 
-`app/core/security.py` contains two different token designs on purpose.
+`app/core/security.py` contains two different token designs on purpose. Since
+the cookie migration, browsers receive both tokens only as **HttpOnly cookies**
+(see “Browser delivery” below); token strings are never returned in JSON.
 
 ### Access token — stateless JWT
 
@@ -438,12 +444,44 @@ Why not a JWT: refresh tokens must be **revocable**. A stateless refresh token c
 
 Only the digest is stored. A database dump does not hand out usable sessions.
 
+### Browser delivery — HttpOnly cookies and CSRF
+
+`app/core/auth_cookies.py` is the one place that defines cookie policy:
+
+| Cookie | Path | Lifetime | Flags |
+| --- | --- | --- | --- |
+| `access_token` | `/api/v1` | `ACCESS_TOKEN_EXPIRE_MINUTES` | `HttpOnly`, `SameSite=Lax`, host-only, `Secure` per settings |
+| `refresh_token` | `/api/v1/auth` | `REFRESH_TOKEN_EXPIRE_DAYS` | `HttpOnly`, `SameSite=Lax`, host-only, `Secure` per settings |
+
+`COOKIE_SECURE` overrides the default: `false` for `local`/`test`, `true` for
+deployed environments. The refresh cookie is scoped to the auth routes, so it
+is not sent with ordinary API calls.
+
+Login returns `UserRead` and sets both cookies. Refresh and logout accept **no
+token body** and return `204`; the refresh cookie is read from the request.
+Failed refresh/logout responses expire both cookies so the browser cannot keep
+replaying a dead session.
+
+`app/api/csrf.py` guards every `/api/v1` route. On unsafe methods (`POST`,
+`PUT`, `PATCH`, `DELETE`) that carry an auth cookie, and on
+login/refresh/logout, the request must send an `Origin` that exactly matches an
+entry in `CORS_ORIGINS`; otherwise it fails with
+`403 CSRF_ORIGIN_INVALID` before authentication. Safe methods are unchanged.
+`SameSite=Lax` is the second layer.
+
+In deployment, keep the browser talking to one origin by proxying `/api`
+through the frontend host (Vercel rewrites, see `docs/DEPLOYMENT.md`). The
+cookies stay first-party, so `SameSite=Lax` does not need to become
+`SameSite=None` (which Safari and privacy browsers block for third-party
+cookies). `CORS_ORIGINS` must still contain the exact frontend origin, because
+the CSRF check uses it as the allowlist.
+
 ### Rotation and reuse detection
 
 | Event                     | What happens                                                                           |
 | ------------------------- | -------------------------------------------------------------------------------------- |
-| Login                     | insert a refresh row (digest, `expires_at`) and return raw token + access token        |
-| Refresh                   | `SELECT ... FOR UPDATE` the row, revoke it, insert a replacement, set `replaced_by_id` |
+| Login                     | insert a refresh row (digest, `expires_at`) and set HttpOnly auth cookies              |
+| Refresh                   | `SELECT ... FOR UPDATE` the row, revoke it, insert a replacement, set rotated cookies   |
 | Old token presented twice | it was **rotated** → treat as theft: revoke every active token for that user           |
 | Logout                    | revoke that row only; idempotent 204                                                   |
 | Logout-all                | revoke every active row for the current user                                           |
@@ -483,7 +521,7 @@ Handlers registered on the app:
 
 | Exception                | Result                                                                          |
 | ------------------------ | ------------------------------------------------------------------------------- |
-| `AppError`               | its status code + stable `code`; 401 also sends `WWW-Authenticate: Bearer`      |
+| `AppError`               | its status code + stable `code`                                                 |
 | `RequestValidationError` | 422 `VALIDATION_ERROR` with per-field messages                                  |
 | `StarletteHTTPException` | 404/405/... mapped into the envelope                                            |
 | `IntegrityError`         | known constraint → 409; unknown → 500 (never disguise a bug as a user conflict) |
@@ -553,7 +591,7 @@ The important behaviours:
 `app/api/deps.py`:
 
 ```python
-bearer_scheme = OAuth2PasswordBearer(tokenUrl="/api/v1/auth/login", auto_error=False)
+access_cookie_scheme = APIKeyCookie(name="access_token", auto_error=False)
 
 require_customer = _role_guard(Role.CUSTOMER)
 require_admin = _role_guard(Role.ADMIN)
@@ -564,9 +602,18 @@ CurrentAdmin = Annotated[User, Depends(require_admin)]
 DbSession = Annotated[Session, Depends(get_db)]
 ```
 
-- `auto_error=False` so a missing token produces **our** envelope (`TOKEN_MISSING`), not FastAPI's generic 401. The 401 handler adds `WWW-Authenticate`.
+- `APIKeyCookie` reads the HttpOnly `access_token` cookie; there is no bearer
+  fallback in the browser auth contract.
+- `auto_error=False` so a missing cookie produces **our** envelope
+  (`TOKEN_MISSING`), not FastAPI's generic 401.
 - `_role_guard` is a dependency factory: `require_admin` validates the token, loads the user, checks `is_active`, then checks the role. Routers declare access in the signature — `admin: CurrentAdmin` — and cannot forget it.
-- Swagger's **Authorize** button works because the login route is form-encoded (`OAuth2PasswordRequestForm`): `username` is the email.
+- The router wraps CSRF validation in `Depends(require_trusted_origin)`, so every
+  cookie-authenticated mutation checks `Origin` before the route body runs.
+- Swagger's **Authorize** button is gone. To use the docs, call
+  `POST /api/v1/auth/login` from the same API origin (add that origin to
+  `CORS_ORIGINS`, for example `http://localhost:8000`) and let the browser
+  cookie jar carry the session. Non-browser clients must use a cookie jar
+  (`curl -c/-b`) and send a trusted `Origin` header.
 
 Route details that matter:
 
@@ -618,7 +665,7 @@ connection: ('booking', 'postgres')
 tables: ['alembic_version', 'bookings', 'refresh_tokens', 'services', 'users']
 alembic current: 91f128989fed (head)
 alembic check: No new upgrade operations detected.
-pytest: 106 passed
+pytest: 115 passed
 ```
 
 These checks were rerun after PostgreSQL was started. If the Windows service is stopped in a later session, start it before database checks:
@@ -630,17 +677,20 @@ Start-Service postgresql-x64-18
 Real HTTP smoke test against `booking` (not the test database):
 
 ```
-admin login: 200 ['access_token', 'expires_in', 'refresh_expires_in', 'refresh_token', 'token_type']
+admin login: 200 ADMIN + HttpOnly access_token/refresh_token cookies (no token JSON)
 admin/me: ADMIN
 services: 5
 create booking: 201 PENDING 45.50
-refresh: 200 True          # new refresh token differs
+refresh: 204              # rotated cookie pair
 me with rotated access: 200
 cancel: 200 CANCELLED
-logout: 204
+untrusted Origin mutation: 403 CSRF_ORIGIN_INVALID
+logout: 204               # both cookies expired
 ```
 
-Both halves of the security requirement are live: a short-lived access token for every request, and a revocable, rotating refresh token to obtain the next pair.
+Both halves of the security requirement are live: a short-lived access cookie
+for every request, and a revocable, rotating refresh cookie to obtain the next
+pair. Cookie values never appear in response bodies.
 
 ## Common mistakes hit (real, in order)
 
@@ -681,18 +731,24 @@ psql -U postgres -h localhost -p 5432 -d booking
 #  \dt   \d bookings   \di
 ```
 
-Auth in three requests (PowerShell; `curl.exe` avoids the `curl` alias):
+Auth over HTTP with a cookie jar (PowerShell; `curl.exe` avoids the `curl` alias).
+Login, refresh, logout, and every cookie-authenticated mutation need a trusted
+`Origin`; without one the API returns `403 CSRF_ORIGIN_INVALID` by design:
 
 ```powershell
-$login = curl.exe -s -X POST http://127.0.0.1:8000/api/v1/auth/login `
-  -d "username=customer@example.com" -d "password=Customer123!" | ConvertFrom-Json
+$session = Join-Path $env:TEMP "svc-cookies.txt"
 
-curl.exe -s http://127.0.0.1:8000/api/v1/auth/me `
-  -H "Authorization: Bearer $($login.access_token)"
+curl.exe -s -c $session -X POST http://localhost:8000/api/v1/auth/login `
+  -H "Origin: http://localhost:5173" `
+  -d "username=customer@example.com" -d "password=Customer123!"
 
-curl.exe -s -X POST http://127.0.0.1:8000/api/v1/auth/refresh `
-  -H "Content-Type: application/json" `
-  -d "{`"refresh_token`":`"$($login.refresh_token)`"}"
+curl.exe -s -b $session http://localhost:8000/api/v1/auth/me
+
+curl.exe -s -b $session -c $session -X POST http://localhost:8000/api/v1/auth/refresh `
+  -H "Origin: http://localhost:5173"
+
+curl.exe -s -b $session -c $session -X POST http://localhost:8000/api/v1/auth/logout `
+  -H "Origin: http://localhost:5173"
 ```
 
 ## Current progress
@@ -714,15 +770,14 @@ curl.exe -s -X POST http://127.0.0.1:8000/api/v1/auth/refresh `
 - [x] Auth tests (including rotation and reuse detection) and concurrency tests
 - [x] Seeding script for demo data
 - [x] Migrations `433e974a905e` (refresh tokens) and `91f128989fed` (replaced_by_id)
-- [x] 106 tests passing; live smoke test against `booking`
+- [x] 115 tests passing; live smoke test against `booking`
 
 ## Next (deferred on purpose)
 
 - [ ] Docker Compose for Postgres + API
 - [ ] Scheduled cleanup of expired/revoked refresh tokens
 - [ ] Rate limiting on `/auth/login` and `/auth/refresh`
-- [ ] Frontend (Vite/React) consuming these endpoints
-- [ ] Optional: refresh-token denylist or shorter access-token TTL
+- [x] Frontend (Vite/React) consuming these endpoints
 - [ ] Align the dummy bcrypt verification cost with the real-password cost (currently lower by default)
 - [ ] Decide whether deactivating an account should revoke its refresh sessions
 

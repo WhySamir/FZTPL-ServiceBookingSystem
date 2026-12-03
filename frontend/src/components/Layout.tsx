@@ -123,14 +123,14 @@ export function Layout() {
 
       <footer className="mx-auto flex w-full max-w-7xl flex-wrap items-center justify-between gap-2 border-t border-line px-4 py-4 text-xs text-muted sm:px-6 sm:text-sm lg:px-8">
         <span>Service Booking System</span>
-        <span className="inline-flex min-w-0 items-center gap-2" title={API_URL}>
+        <span className="inline-flex min-w-0 items-center gap-2" title={API_URL || "same-origin"}>
           <span
             aria-hidden="true"
             className={`h-2 w-2 shrink-0 rounded-full ${
               health === "online" ? "bg-success" : health === "offline" ? "bg-danger" : "bg-slate-400"
             }`}
           />
-          <span className="truncate">API {API_URL} · {healthLabel[health]}</span>
+          <span className="truncate">API {API_URL || "same-origin"} · {healthLabel[health]}</span>
         </span>
       </footer>
     </div>
